@@ -15,7 +15,7 @@ import sys
 from dataclasses import replace
 from pathlib import Path
 
-from .allocation import REGISTRY, AllocationError, AllocationGateway
+from .allocation import BOARD_METHODS, REGISTRY, AllocationError, AllocationGateway
 from .config import Building, ConfigError, ConfigLoader, RunConfig
 from .engine import RunResult, SimulationEngine
 from .output import MetricsCollector, OutputWriter
@@ -42,6 +42,10 @@ class RunController:
         problems = run_config.validate(building, REGISTRY.names())
         if run_config.link.enabled and run_config.link.transport == "ble":
             problems.append("esp32.transport: BLE is not built (S11 chose WiFi); use wifi or loopback")
+        if run_config.link.enabled and run_config.method in REGISTRY.names() \
+                and run_config.method not in BOARD_METHODS:
+            problems.append(f"allocator.method: {run_config.method} is not built in the ESP32 firmware; "
+                            f"set esp32.enabled to false or use one of {list(BOARD_METHODS)}")
         if problems:
             raise ConfigError("; ".join(problems))
         self.building, self.run_config = building, run_config
@@ -62,6 +66,7 @@ class RunController:
         if transport is not None and not rc.link.enabled:
             rc = self.run_config = replace(rc, link=replace(rc.link, enabled=True))
         self.link = None
+        pc_method = REGISTRY.get(rc.method, building, rc.passenger_weight_kg, rc.weighted)
         requests = self.requests()
         if rc.generator is not None and not requests_out:     # REQ-48, doc 08 "Output"
             requests_out = f"data/requests/{run_name or rc.run_name}.csv"
@@ -70,13 +75,14 @@ class RunController:
         if rc.link.enabled:             # HIL: the gateway's target is the ESP32 (EDD-Link)
             from .link import LinkClient, make_transport
             allocator = LinkClient(transport or make_transport(rc.link), building, rc.passenger_weight_kg,
-                                   rc.link.timeout_ms, rc.link.max_retries)
+                                   rc.link.timeout_ms, rc.link.max_retries, rc.weighted)
             allocator.open(rc.method)
             self.link = allocator
         else:
-            allocator = REGISTRY.get(rc.method, building, rc.passenger_weight_kg)
+            allocator = pc_method
         gateway = AllocationGateway(allocator, building)
-        engine = SimulationEngine(building, rc, gateway, boarding_draws(requests, building.seed))
+        engine = SimulationEngine(building, rc, gateway, boarding_draws(requests, building.seed),
+                                  getattr(pc_method, "planner", None))     # the PC keeps the stop order
         writer = OutputWriter(rc.output_dir, run_name or rc.run_name)
         metrics = MetricsCollector()
         for listener in (writer, metrics, *listeners):

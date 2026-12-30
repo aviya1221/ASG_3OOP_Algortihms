@@ -1,4 +1,4 @@
-"""One allocation decision, scored by the three methods. Run: python example.py"""
+"""One allocation decision, scored by the four methods. Run: python example.py"""
 from app.elevator_sim.allocation import REGISTRY
 from app.elevator_sim.config import Building, ElevatorSpec
 from app.elevator_sim.requests import Request
@@ -30,5 +30,5 @@ request = Request("R1", time_s=100.0, src=4, dst=8)
 print(f"request: floor {request.src} to floor {request.dst}")
 for name in REGISTRY.names():
     method = REGISTRY.get(name, building, passenger_weight_kg=75)
-    scores = ", ".join(f"{c.elevator_id} {method.evaluate(request, c)[0]:.1f}" for c in state.cars)
+    scores = ", ".join(f"{c.elevator_id} {method.evaluate_in(request, c, state)[0]:.1f}" for c in state.cars)
     print(f"{name:15} scores: {scores}  ->  {method.allocate(request, state)}")
